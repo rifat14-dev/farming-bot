@@ -1,4 +1,4 @@
-import os, json, hmac, hashlib, asyncio, threading
+import os, json, hmac, hashlib, asyncio, threading, time
 from urllib.parse import parse_qsl
 import requests
 from flask import Flask, request, jsonify
@@ -20,6 +20,10 @@ API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 app = Flask(__name__)
 bot = Bot(BOT_TOKEN)
 dp = Dispatcher()
+
+# স্থায়ী event loop, সব async কাজ এখানে চলবে
+loop = asyncio.new_event_loop()
+threading.Thread(target=loop.run_forever, daemon=True).start()
 
 withdrawals = {}   # id -> dict
 vip_orders = {}    # id -> dict
@@ -113,7 +117,7 @@ def vip_order():
 def vip_status():
     uid = int(request.args.get("user_id", 0))
     v = vip_users.get(uid)
-    if not v or v["until"] < __import__("time").time():
+    if not v or v["until"] < time.time():
         return jsonify(ok=True, level=0)
     return jsonify(ok=True, level=v["level"], until=v["until"])
 
@@ -146,7 +150,13 @@ def withdraw():
 @app.post("/tg")
 def telegram_webhook():
     upd = request.get_json(force=True, silent=True) or {}
-    asyncio.run(dp.feed_webhook_update(bot, types.Update(**upd)))  # /start ও check
+    try:
+        asyncio.run_coroutine_threadsafe(
+            dp.feed_webhook_update(bot, types.Update(**upd)), loop
+        ).result(timeout=20)
+    except Exception:
+        pass
+
     cq = upd.get("callback_query")
     if not cq:
         return "ok"
@@ -167,7 +177,7 @@ def telegram_webhook():
             return "ok"
         if action == "vconf":
             o["status"] = "Confirmed"
-            until = __import__("time").time() + VIP_DAYS[o["level"]] * 86400
+            until = time.time() + VIP_DAYS[o["level"]] * 86400
             vip_users[o["user_id"]] = {"level": o["level"], "until": until}
             tg("sendMessage", {"chat_id": o["user_id"], "text": f"👑 VIP {o['level']} activated!"})
             status = "CONFIRMED ✅"
@@ -196,6 +206,16 @@ def telegram_webhook():
 
     tg("answerCallbackQuery", {"callback_query_id": cq["id"]})
     return "ok"
+
+# ---------- SETUP (একবার ব্যবহারের পর মুছে দিও) ----------
+@app.get("/getme")
+def getme():
+    return jsonify(tg("getMe", {}))
+
+@app.get("/setwebhook")
+def setwebhook():
+    url = os.environ.get("RENDER_EXTERNAL_URL", "") + "/tg"
+    return jsonify(tg("setWebhook", {"url": url}))
 
 @app.get("/")
 def home():
