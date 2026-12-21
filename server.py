@@ -150,13 +150,13 @@ def withdraw():
 @app.post("/tg")
 def telegram_webhook():
     upd = request.get_json(force=True, silent=True) or {}
-    try:
+        try:
         asyncio.run_coroutine_threadsafe(
             dp.feed_webhook_update(bot, types.Update(**upd)), loop
         ).result(timeout=20)
     except Exception:
-        pass
-
+        import traceback
+        traceback.print_exc()
     cq = upd.get("callback_query")
     if not cq:
         return "ok"
