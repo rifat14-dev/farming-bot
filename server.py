@@ -21,20 +21,22 @@ app = Flask(__name__)
 bot = Bot(BOT_TOKEN)
 dp = Dispatcher()
 
-# স্থায়ী event loop, সব async কাজ এখানে চলবে
+# স্থায়ী event loop
 loop = asyncio.new_event_loop()
 threading.Thread(target=loop.run_forever, daemon=True).start()
 
-withdrawals = {}   # id -> dict
-vip_orders = {}    # id -> dict
-vip_users = {}     # user_id -> {"level": int, "until": ts}
+withdrawals = {}
+vip_orders = {}
+vip_users = {}
 counter = {"w": 0, "v": 0}
+
 
 def tg(method, payload):
     try:
         return requests.post(f"{API}/{method}", json=payload, timeout=10).json()
     except Exception:
         return {"ok": False}
+
 
 def check_init_data(init_data):
     data = dict(parse_qsl(init_data, keep_blank_values=True))
@@ -48,6 +50,7 @@ def check_init_data(init_data):
         return None
     return json.loads(data["user"])
 
+
 async def joined(user_id):
     for ch in (CH1, CH2):
         try:
@@ -58,6 +61,7 @@ async def joined(user_id):
             return False
     return True
 
+
 def join_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📢 Join Updates", url="https://t.me/farmingalive_updates")],
@@ -65,18 +69,23 @@ def join_kb():
         [InlineKeyboardButton(text="✅ I Joined", callback_data="check")],
     ])
 
+
 def app_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🌾 Play Now", web_app=WebAppInfo(url=APP_URL))]
     ])
+
 
 @dp.message(CommandStart())
 async def start(msg: types.Message):
     if await joined(msg.from_user.id):
         await msg.answer("Welcome back, farmer! 🌾", reply_markup=app_kb())
     else:
-        await msg.answer("Welcome to Farming Alive 🌾\n\nPlease join both channels to continue 👇",
-                         reply_markup=join_kb())
+        await msg.answer(
+            "Welcome to Farming Alive 🌾\n\nPlease join both channels to continue 👇",
+            reply_markup=join_kb(),
+        )
+
 
 @dp.callback_query(lambda c: c.data == "check")
 async def check(cb: types.CallbackQuery):
@@ -86,9 +95,11 @@ async def check(cb: types.CallbackQuery):
     else:
         await cb.answer("Please join both channels first!", show_alert=True)
 
+
 # ---------- VIP ----------
 VIP_DAYS = {1: 3, 2: 5, 3: 7}
 VIP_PRICE = {1: "0.15 cent", 2: "0.25 cent", 3: "0.40 cent"}
+
 
 @app.post("/vip/order")
 def vip_order():
@@ -104,14 +115,21 @@ def vip_order():
     oid = str(counter["v"])
     vip_orders[oid] = {"user_id": user["id"], "level": lv, "status": "Pending"}
 
-    text = (f"👑 VIP order #{oid}\n"
-            f"User: {user.get('first_name', '')} (ID: {user['id']})\n"
-            f"VIP {lv} — {VIP_PRICE[lv]} — {VIP_DAYS[lv]} days")
-    tg("sendMessage", {"chat_id": VIP_GROUP_ID, "text": text,
+    text = (
+        f"👑 VIP order #{oid}\n"
+        f"User: {user.get('first_name', '')} (ID: {user['id']})\n"
+        f"VIP {lv} — {VIP_PRICE[lv]} — {VIP_DAYS[lv]} days"
+    )
+    tg("sendMessage", {
+        "chat_id": VIP_GROUP_ID,
+        "text": text,
         "reply_markup": {"inline_keyboard": [[
             {"text": "✅ Confirm", "callback_data": f"vconf:{oid}"},
-            {"text": "❌ Cancel", "callback_data": f"vcanc:{oid}"}]]}})
+            {"text": "❌ Cancel", "callback_data": f"vcanc:{oid}"},
+        ]]},
+    })
     return jsonify(ok=True)
+
 
 @app.get("/vip/status")
 def vip_status():
@@ -120,6 +138,7 @@ def vip_status():
     if not v or v["until"] < time.time():
         return jsonify(ok=True, level=0)
     return jsonify(ok=True, level=v["level"], until=v["until"])
+
 
 # ---------- WITHDRAW ----------
 @app.post("/withdraw")
@@ -137,31 +156,45 @@ def withdraw():
     counter["w"] += 1
     wid = str(counter["w"])
     withdrawals[wid] = {"user_id": user["id"], "amount": amount, "status": "Pending"}
-    text = (f"💸 Withdraw #{wid}\n"
-            f"User: {user.get('first_name', '')} (ID: {user['id']})\n"
-            f"Amount: {amount}")
-    tg("sendMessage", {"chat_id": WITHDRAW_GROUP_ID, "text": text,
+    text = (
+        f"💸 Withdraw #{wid}\n"
+        f"User: {user.get('first_name', '')} (ID: {user['id']})\n"
+        f"Amount: {amount}"
+    )
+    tg("sendMessage", {
+        "chat_id": WITHDRAW_GROUP_ID,
+        "text": text,
         "reply_markup": {"inline_keyboard": [[
             {"text": "✅ Accept", "callback_data": f"wacc:{wid}"},
-            {"text": "❌ Decline", "callback_data": f"wdec:{wid}"}]]}})
+            {"text": "❌ Decline", "callback_data": f"wdec:{wid}"},
+        ]]},
+    })
     return jsonify(ok=True)
+
 
 # ---------- TELEGRAM WEBHOOK ----------
 @app.post("/tg")
 def telegram_webhook():
     upd = request.get_json(force=True, silent=True) or {}
-        try:
+
+    try:
         asyncio.run_coroutine_threadsafe(
             dp.feed_webhook_update(bot, types.Update(**upd)), loop
         ).result(timeout=20)
     except Exception:
         import traceback
         traceback.print_exc()
+
     cq = upd.get("callback_query")
     if not cq:
         return "ok"
+
     if cq["from"]["id"] != ADMIN_ID:
-        tg("answerCallbackQuery", {"callback_query_id": cq["id"], "text": "Ney permission", "show_alert": True})
+        tg("answerCallbackQuery", {
+            "callback_query_id": cq["id"],
+            "text": "Ney permission",
+            "show_alert": True,
+        })
         return "ok"
 
     data = cq.get("data", "")
@@ -184,8 +217,11 @@ def telegram_webhook():
         else:
             o["status"] = "Cancelled"
             status = "CANCELLED ❌"
-        tg("editMessageText", {"chat_id": msg["chat"]["id"], "message_id": msg["message_id"],
-                               "text": msg["text"] + f"\n\nStatus: {status}"})
+        tg("editMessageText", {
+            "chat_id": msg["chat"]["id"],
+            "message_id": msg["message_id"],
+            "text": msg["text"] + f"\n\nStatus: {status}",
+        })
 
     elif action in ("wacc", "wdec"):
         w = withdrawals.get(oid)
@@ -201,21 +237,27 @@ def telegram_webhook():
             user_text = f"❌ Your withdrawal request of {w['amount']} was declined."
             status = "DECLINED ❌"
         tg("sendMessage", {"chat_id": w["user_id"], "text": user_text})
-        tg("editMessageText", {"chat_id": msg["chat"]["id"], "message_id": msg["message_id"],
-                               "text": msg["text"] + f"\n\nStatus: {status}"})
+        tg("editMessageText", {
+            "chat_id": msg["chat"]["id"],
+            "message_id": msg["message_id"],
+            "text": msg["text"] + f"\n\nStatus: {status}",
+        })
 
     tg("answerCallbackQuery", {"callback_query_id": cq["id"]})
     return "ok"
+
 
 # ---------- SETUP (একবার ব্যবহারের পর মুছে দিও) ----------
 @app.get("/getme")
 def getme():
     return jsonify(tg("getMe", {}))
 
+
 @app.get("/setwebhook")
 def setwebhook():
     url = os.environ.get("RENDER_EXTERNAL_URL", "") + "/tg"
     return jsonify(tg("setWebhook", {"url": url}))
+
 
 @app.get("/")
 def home():
