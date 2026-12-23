@@ -22,7 +22,15 @@ bot = Bot(BOT_TOKEN)
 dp = Dispatcher()
 
 loop = asyncio.new_event_loop()
-threading.Thread(target=loop.run_forever, daemon=True).start()
+
+
+def run_loop():
+    asyncio.set_event_loop(loop)
+    print("LOOP STARTED", flush=True)
+    loop.run_forever()
+
+
+threading.Thread(target=run_loop, daemon=True).start()
 
 withdrawals = {}
 vip_orders = {}
