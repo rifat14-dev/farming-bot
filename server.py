@@ -18,19 +18,22 @@ APP_URL = "https://rifat14-dev.github.io/my-mini-app/"
 API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 
 app = Flask(__name__)
-bot = Bot(BOT_TOKEN)
 dp = Dispatcher()
 
 loop = asyncio.new_event_loop()
+bot = None
 
 
 def run_loop():
+    global bot
     asyncio.set_event_loop(loop)
+    bot = Bot(BOT_TOKEN)
     print("LOOP STARTED", flush=True)
     loop.run_forever()
 
 
 threading.Thread(target=run_loop, daemon=True).start()
+time.sleep(1)
 
 withdrawals = {}
 vip_orders = {}
@@ -88,18 +91,14 @@ def app_kb():
 @dp.message(CommandStart())
 async def start(msg: types.Message):
     print("START received from", msg.from_user.id, flush=True)
-    try:
-        if await joined(msg.from_user.id):
-            await msg.answer("Welcome back, farmer! 🌾", reply_markup=app_kb())
-        else:
-            await msg.answer(
-                "Welcome to Farming Alive 🌾\n\nPlease join both channels to continue 👇",
-                reply_markup=join_kb(),
-            )
-        print("START replied", flush=True)
-    except Exception as e:
-        print("START ERROR:", repr(e), flush=True)
-        raise
+    if await joined(msg.from_user.id):
+        await msg.answer("Welcome back, farmer! 🌾", reply_markup=app_kb())
+    else:
+        await msg.answer(
+            "Welcome to Farming Alive 🌾\n\nPlease join both channels to continue 👇",
+            reply_markup=join_kb(),
+        )
+    print("START replied", flush=True)
 
 
 @dp.callback_query(lambda c: c.data == "check")
