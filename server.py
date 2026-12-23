@@ -196,6 +196,7 @@ def telegram_webhook():
         fut = asyncio.run_coroutine_threadsafe(
             dp.feed_update(bot, update_obj), loop
         )
+        print("FUTURE STATE:", fut.done(), flush=True)
 
         def done(f):
             exc = f.exception()
