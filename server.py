@@ -185,6 +185,7 @@ def telegram_webhook():
     try:
         update_obj = types.Update.model_validate(upd)
         print("PARSED OK", flush=True)
+        print("CALLING FEED", flush=True)
         fut = asyncio.run_coroutine_threadsafe(
             dp.feed_update(bot, update_obj), loop
         )
