@@ -21,7 +21,6 @@ app = Flask(__name__)
 bot = Bot(BOT_TOKEN)
 dp = Dispatcher()
 
-# স্থায়ী event loop
 loop = asyncio.new_event_loop()
 threading.Thread(target=loop.run_forever, daemon=True).start()
 
@@ -96,7 +95,6 @@ async def check(cb: types.CallbackQuery):
         await cb.answer("Please join both channels first!", show_alert=True)
 
 
-# ---------- VIP ----------
 VIP_DAYS = {1: 3, 2: 5, 3: 7}
 VIP_PRICE = {1: "0.15 cent", 2: "0.25 cent", 3: "0.40 cent"}
 
@@ -140,7 +138,6 @@ def vip_status():
     return jsonify(ok=True, level=v["level"], until=v["until"])
 
 
-# ---------- WITHDRAW ----------
 @app.post("/withdraw")
 def withdraw():
     body = request.get_json(force=True, silent=True) or {}
@@ -172,7 +169,6 @@ def withdraw():
     return jsonify(ok=True)
 
 
-# ---------- TELEGRAM WEBHOOK ----------
 @app.post("/tg")
 def telegram_webhook():
     upd = request.get_json(force=True, silent=True) or {}
@@ -180,7 +176,7 @@ def telegram_webhook():
     try:
         asyncio.run_coroutine_threadsafe(
             dp.feed_webhook_update(bot, types.Update(**upd)), loop
-        ).result(timeout=20)
+        )
     except Exception:
         import traceback
         traceback.print_exc()
@@ -247,7 +243,6 @@ def telegram_webhook():
     return "ok"
 
 
-# ---------- SETUP (একবার ব্যবহারের পর মুছে দিও) ----------
 @app.get("/getme")
 def getme():
     return jsonify(tg("getMe", {}))
