@@ -180,11 +180,13 @@ def withdraw():
 @app.post("/tg")
 def telegram_webhook():
     upd = request.get_json(force=True, silent=True) or {}
-    print("UPDATE:", list(upd.keys()), flush=True)
+    print("KEYS:", list(upd.keys()), "MSG:", "message" in upd, flush=True)
 
     try:
+        update_obj = types.Update.model_validate(upd)
+        print("PARSED OK", flush=True)
         fut = asyncio.run_coroutine_threadsafe(
-            dp.feed_webhook_update(bot, types.Update(**upd)), loop
+            dp.feed_update(bot, update_obj), loop
         )
 
         def done(f):
