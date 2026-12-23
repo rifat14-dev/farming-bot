@@ -65,7 +65,9 @@ def check_init_data(init_data):
 async def joined(user_id):
     for ch in (CH1, CH2):
         try:
-            m = await bot.get_chat_member(ch, user_id)
+            print("CHECKING", ch, flush=True)
+            m = await asyncio.wait_for(bot.get_chat_member(ch, user_id), timeout=8)
+            print("CHECK OK", ch, m.status, flush=True)
         except Exception as e:
             print("CHAT MEMBER ERROR:", ch, repr(e), flush=True)
             return False
