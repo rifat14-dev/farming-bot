@@ -33,7 +33,8 @@ counter = {"w": 0, "v": 0}
 def tg(method, payload):
     try:
         return requests.post(f"{API}/{method}", json=payload, timeout=10).json()
-    except Exception:
+    except Exception as e:
+        print("TG ERROR:", method, repr(e), flush=True)
         return {"ok": False}
 
 
@@ -54,7 +55,8 @@ async def joined(user_id):
     for ch in (CH1, CH2):
         try:
             m = await bot.get_chat_member(ch, user_id)
-        except Exception:
+        except Exception as e:
+            print("CHAT MEMBER ERROR:", ch, repr(e), flush=True)
             return False
         if m.status in ("left", "kicked"):
             return False
@@ -77,13 +79,19 @@ def app_kb():
 
 @dp.message(CommandStart())
 async def start(msg: types.Message):
-    if await joined(msg.from_user.id):
-        await msg.answer("Welcome back, farmer! 🌾", reply_markup=app_kb())
-    else:
-        await msg.answer(
-            "Welcome to Farming Alive 🌾\n\nPlease join both channels to continue 👇",
-            reply_markup=join_kb(),
-        )
+    print("START received from", msg.from_user.id, flush=True)
+    try:
+        if await joined(msg.from_user.id):
+            await msg.answer("Welcome back, farmer! 🌾", reply_markup=app_kb())
+        else:
+            await msg.answer(
+                "Welcome to Farming Alive 🌾\n\nPlease join both channels to continue 👇",
+                reply_markup=join_kb(),
+            )
+        print("START replied", flush=True)
+    except Exception as e:
+        print("START ERROR:", repr(e), flush=True)
+        raise
 
 
 @dp.callback_query(lambda c: c.data == "check")
@@ -172,14 +180,23 @@ def withdraw():
 @app.post("/tg")
 def telegram_webhook():
     upd = request.get_json(force=True, silent=True) or {}
+    print("UPDATE:", list(upd.keys()), flush=True)
 
     try:
-        asyncio.run_coroutine_threadsafe(
+        fut = asyncio.run_coroutine_threadsafe(
             dp.feed_webhook_update(bot, types.Update(**upd)), loop
         )
-    except Exception:
-        import traceback
-        traceback.print_exc()
+
+        def done(f):
+            exc = f.exception()
+            if exc:
+                print("FEED ERROR:", repr(exc), flush=True)
+            else:
+                print("FEED DONE", flush=True)
+
+        fut.add_done_callback(done)
+    except Exception as e:
+        print("WEBHOOK SETUP ERROR:", repr(e), flush=True)
 
     cq = upd.get("callback_query")
     if not cq:
