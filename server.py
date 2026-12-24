@@ -18,22 +18,21 @@ APP_URL = "https://rifat14-dev.github.io/my-mini-app/"
 API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 
 app = Flask(__name__)
-dp = Dispatcher()
 
 loop = asyncio.new_event_loop()
 bot = None
+dp = None
 
 
 def run_loop():
-    global bot
+    global bot, dp
     asyncio.set_event_loop(loop)
     bot = Bot(BOT_TOKEN)
+    dp = Dispatcher()
+    register_handlers()
     print("LOOP STARTED", flush=True)
     loop.run_forever()
 
-
-threading.Thread(target=run_loop, daemon=True).start()
-time.sleep(1)
 
 withdrawals = {}
 vip_orders = {}
@@ -90,26 +89,30 @@ def app_kb():
     ])
 
 
-@dp.message(CommandStart())
-async def start(msg: types.Message):
-    print("START received from", msg.from_user.id, flush=True)
-    if await joined(msg.from_user.id):
-        await msg.answer("Welcome back, farmer! 🌾", reply_markup=app_kb())
-    else:
-        await msg.answer(
-            "Welcome to Farming Alive 🌾\n\nPlease join both channels to continue 👇",
-            reply_markup=join_kb(),
-        )
-    print("START replied", flush=True)
+def register_handlers():
+    @dp.message(CommandStart())
+    async def start(msg: types.Message):
+        print("START received from", msg.from_user.id, flush=True)
+        if await joined(msg.from_user.id):
+            await msg.answer("Welcome back, farmer! 🌾", reply_markup=app_kb())
+        else:
+            await msg.answer(
+                "Welcome to Farming Alive 🌾\n\nPlease join both channels to continue 👇",
+                reply_markup=join_kb(),
+            )
+        print("START replied", flush=True)
+
+    @dp.callback_query(lambda c: c.data == "check")
+    async def check(cb: types.CallbackQuery):
+        if await joined(cb.from_user.id):
+            await cb.message.answer("Verified ✅ Let's farm!", reply_markup=app_kb())
+            await cb.answer()
+        else:
+            await cb.answer("Please join both channels first!", show_alert=True)
 
 
-@dp.callback_query(lambda c: c.data == "check")
-async def check(cb: types.CallbackQuery):
-    if await joined(cb.from_user.id):
-        await cb.message.answer("Verified ✅ Let's farm!", reply_markup=app_kb())
-        await cb.answer()
-    else:
-        await cb.answer("Please join both channels first!", show_alert=True)
+threading.Thread(target=run_loop, daemon=True).start()
+time.sleep(2)
 
 
 VIP_DAYS = {1: 3, 2: 5, 3: 7}
