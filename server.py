@@ -1,6 +1,8 @@
 import os, json, hmac, hashlib, time
 from urllib.parse import parse_qsl
 import requests
+import psycopg2
+from psycopg2.extras import RealDictCursor
 from flask import Flask, request, jsonify
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
@@ -9,6 +11,7 @@ VIP_GROUP_ID = int(os.environ["VIP_GROUP_ID"])
 CHAT_ID = int(os.environ["CHAT_ID"])
 CHANNEL_ID = int(os.environ["CHANNEL_ID"])
 ADMIN_ID = int(os.environ["ADMIN_ID"])
+DATABASE_URL = os.environ["DATABASE_URL"]
 MIN_WITHDRAW = 3000
 
 APP_URL = "https://rifat14-dev.github.io/my-mini-app/"
@@ -16,13 +19,22 @@ API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 
 app = Flask(__name__)
 
-withdrawals = {}
-vip_orders = {}
-vip_users = {}
-counter = {"w": 0, "v": 0}
-
 VIP_DAYS = {1: 3, 2: 5, 3: 7}
 VIP_PRICE = {1: "0.15 cent", 2: "0.25 cent", 3: "0.40 cent"}
+
+
+def db():
+    return psycopg2.connect(DATABASE_URL, sslmode="require", cursor_factory=RealDictCursor)
+
+
+def db_test():
+    conn = db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("select count(*) as n from users")
+            return cur.fetchone()["n"]
+    finally:
+        conn.close()
 
 
 def tg(method, payload):
@@ -84,6 +96,14 @@ def send_start(chat_id, user_id):
         })
 
 
+@app.get("/dbtest")
+def dbtest():
+    try:
+        return jsonify(ok=True, users=db_test())
+    except Exception as e:
+        return jsonify(ok=False, error=repr(e)), 500
+
+
 @app.post("/vip/order")
 def vip_order():
     body = request.get_json(force=True, silent=True) or {}
@@ -94,9 +114,17 @@ def vip_order():
     if lv not in VIP_DAYS:
         return jsonify(ok=False, error="bad level"), 400
 
-    counter["v"] += 1
-    oid = str(counter["v"])
-    vip_orders[oid] = {"user_id": user["id"], "level": lv, "status": "Pending"}
+    conn = db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "insert into vip_orders (user_id, level, status) values (%s, %s, 'Pending') returning id",
+                (user["id"], lv),
+            )
+            oid = str(cur.fetchone()["id"])
+        conn.commit()
+    finally:
+        conn.close()
 
     text = (
         f"👑 VIP order #{oid}\n"
@@ -117,7 +145,13 @@ def vip_order():
 @app.get("/vip/status")
 def vip_status():
     uid = int(request.args.get("user_id", 0))
-    v = vip_users.get(uid)
+    conn = db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("select level, until from vip where user_id = %s", (uid,))
+            v = cur.fetchone()
+    finally:
+        conn.close()
     if not v or v["until"] < time.time():
         return jsonify(ok=True, level=0)
     return jsonify(ok=True, level=v["level"], until=v["until"])
@@ -132,12 +166,25 @@ def withdraw():
     amount = int(body.get("amount", 0))
     if amount < MIN_WITHDRAW:
         return jsonify(ok=False, error="minimum 3000"), 400
-    if any(w["user_id"] == user["id"] and w["status"] == "Pending" for w in withdrawals.values()):
-        return jsonify(ok=False, error="pending request ache"), 400
 
-    counter["w"] += 1
-    wid = str(counter["w"])
-    withdrawals[wid] = {"user_id": user["id"], "amount": amount, "status": "Pending"}
+    conn = db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "select id from withdrawals where user_id = %s and status = 'Pending' limit 1",
+                (user["id"],),
+            )
+            if cur.fetchone():
+                return jsonify(ok=False, error="pending request ache"), 400
+            cur.execute(
+                "insert into withdrawals (user_id, amount, status) values (%s, %s, 'Pending') returning id",
+                (user["id"], amount),
+            )
+            wid = str(cur.fetchone()["id"])
+        conn.commit()
+    finally:
+        conn.close()
+
     text = (
         f"💸 Withdraw #{wid}\n"
         f"User: {user.get('first_name', '')} (ID: {user['id']})\n"
@@ -189,38 +236,52 @@ def telegram_webhook():
 
     if ":" not in data:
         return "ok"
-    action, oid = data.split(":", 1)
+    action, rid = data.split(":", 1)
 
-    if action in ("vconf", "vcanc"):
-        o = vip_orders.get(oid)
-        if not o or o["status"] != "Pending":
-            tg("answerCallbackQuery", {"callback_query_id": cq_id, "text": "Already handled"})
-            return "ok"
-        if action == "vconf":
-            o["status"] = "Confirmed"
-            vip_users[o["user_id"]] = {"level": o["level"], "until": time.time() + VIP_DAYS[o["level"]] * 86400}
-            tg("sendMessage", {"chat_id": o["user_id"], "text": f"👑 VIP {o['level']} activated!"})
-            status = "CONFIRMED ✅"
-        else:
-            o["status"] = "Cancelled"
-            status = "CANCELLED ❌"
-        tg("editMessageText", {"chat_id": chat_id, "message_id": message_id, "text": m.get("text", "") + f"\n\nStatus: {status}"})
+    conn = db()
+    try:
+        with conn.cursor() as cur:
+            if action in ("vconf", "vcanc"):
+                cur.execute("select user_id, level, status from vip_orders where id = %s", (rid,))
+                o = cur.fetchone()
+                if not o or o["status"] != "Pending":
+                    tg("answerCallbackQuery", {"callback_query_id": cq_id, "text": "Already handled"})
+                    return "ok"
+                if action == "vconf":
+                    until = int(time.time()) + VIP_DAYS[o["level"]] * 86400
+                    cur.execute(
+                        "insert into vip (user_id, level, until) values (%s, %s, %s) "
+                        "on conflict (user_id) do update set level = excluded.level, until = excluded.until",
+                        (o["user_id"], o["level"], until),
+                    )
+                    cur.execute("update vip_orders set status = 'Confirmed' where id = %s", (rid,))
+                    tg("sendMessage", {"chat_id": o["user_id"], "text": f"👑 VIP {o['level']} activated!"})
+                    status = "CONFIRMED ✅"
+                else:
+                    cur.execute("update vip_orders set status = 'Cancelled' where id = %s", (rid,))
+                    status = "CANCELLED ❌"
+                conn.commit()
+                tg("editMessageText", {"chat_id": chat_id, "message_id": message_id, "text": m.get("text", "") + f"\n\nStatus: {status}"})
 
-    elif action in ("wacc", "wdec"):
-        w = withdrawals.get(oid)
-        if not w or w["status"] != "Pending":
-            tg("answerCallbackQuery", {"callback_query_id": cq_id, "text": "Already handled"})
-            return "ok"
-        if action == "wacc":
-            w["status"] = "Accepted"
-            user_text = f"✅ Your withdrawal of {w['amount']} has been sent."
-            status = "ACCEPTED ✅"
-        else:
-            w["status"] = "Declined"
-            user_text = f"❌ Your withdrawal request of {w['amount']} was declined."
-            status = "DECLINED ❌"
-        tg("sendMessage", {"chat_id": w["user_id"], "text": user_text})
-        tg("editMessageText", {"chat_id": chat_id, "message_id": message_id, "text": m.get("text", "") + f"\n\nStatus: {status}"})
+            elif action in ("wacc", "wdec"):
+                cur.execute("select user_id, amount, status from withdrawals where id = %s", (rid,))
+                w = cur.fetchone()
+                if not w or w["status"] != "Pending":
+                    tg("answerCallbackQuery", {"callback_query_id": cq_id, "text": "Already handled"})
+                    return "ok"
+                if action == "wacc":
+                    cur.execute("update withdrawals set status = 'Accepted' where id = %s", (rid,))
+                    user_text = f"✅ Your withdrawal of {w['amount']} has been sent."
+                    status = "ACCEPTED ✅"
+                else:
+                    cur.execute("update withdrawals set status = 'Declined' where id = %s", (rid,))
+                    user_text = f"❌ Your withdrawal request of {w['amount']} was declined."
+                    status = "DECLINED ❌"
+                conn.commit()
+                tg("sendMessage", {"chat_id": w["user_id"], "text": user_text})
+                tg("editMessageText", {"chat_id": chat_id, "message_id": message_id, "text": m.get("text", "") + f"\n\nStatus: {status}"})
+    finally:
+        conn.close()
 
     tg("answerCallbackQuery", {"callback_query_id": cq_id})
     return "ok"
