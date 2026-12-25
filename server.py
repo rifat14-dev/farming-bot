@@ -22,6 +22,7 @@ app = Flask(__name__)
 loop = asyncio.new_event_loop()
 bot = None
 dp = None
+ready = threading.Event()
 
 
 def run_loop():
@@ -31,6 +32,7 @@ def run_loop():
     dp = Dispatcher()
     register_handlers()
     print("LOOP STARTED", flush=True)
+    ready.set()
     loop.run_forever()
 
 
@@ -112,7 +114,7 @@ def register_handlers():
 
 
 threading.Thread(target=run_loop, daemon=True).start()
-time.sleep(2)
+ready.wait(timeout=15)
 
 
 VIP_DAYS = {1: 3, 2: 5, 3: 7}
@@ -285,6 +287,16 @@ def getme():
 def setwebhook():
     url = os.environ.get("RENDER_EXTERNAL_URL", "") + "/tg"
     return jsonify(tg("setWebhook", {"url": url}))
+
+
+@app.get("/ping")
+def ping():
+    fut = asyncio.run_coroutine_threadsafe(bot.get_me(), loop)
+    try:
+        me = fut.result(timeout=10)
+        return f"BOT OK: {me.username}"
+    except Exception as e:
+        return f"BOT ERROR: {repr(e)}"
 
 
 @app.get("/")
