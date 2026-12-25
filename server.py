@@ -37,6 +37,23 @@ def db_test():
         conn.close()
 
 
+def ensure_user(user):
+    conn = db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "insert into users (id, first_name) values (%s, %s) "
+                "on conflict (id) do update set first_name = excluded.first_name "
+                "returning id, first_name, coins, earned, last_bonus, streak, referred_by",
+                (user["id"], user.get("first_name", "")),
+            )
+            row = cur.fetchone()
+        conn.commit()
+        return row
+    finally:
+        conn.close()
+
+
 def tg(method, payload):
     try:
         r = requests.post(f"{API}/{method}", json=payload, timeout=10)
@@ -94,6 +111,39 @@ def send_start(chat_id, user_id):
             "text": "Welcome to Farming Alive 🌾\n\nPlease join both channels to continue 👇",
             "reply_markup": join_markup(),
         })
+
+
+@app.post("/me")
+def me():
+    body = request.get_json(force=True, silent=True) or {}
+    user = check_init_data(body.get("initData", ""))
+    if not user:
+        return jsonify(ok=False, error="auth failed"), 403
+    row = ensure_user(user)
+    vip_level = 0
+    vip_until = 0
+    conn = db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("select level, until from vip where user_id = %s", (user["id"],))
+            v = cur.fetchone()
+            if v and v["until"] > time.time():
+                vip_level = v["level"]
+                vip_until = v["until"]
+    finally:
+        conn.close()
+    return jsonify(
+        ok=True,
+        id=row["id"],
+        name=row["first_name"],
+        coins=row["coins"],
+        earned=row["earned"],
+        streak=row["streak"],
+        last_bonus=row["last_bonus"],
+        vip_level=vip_level,
+        vip_until=vip_until,
+        referred_by=row["referred_by"],
+    )
 
 
 @app.get("/dbtest")
