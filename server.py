@@ -22,6 +22,19 @@ app = Flask(__name__)
 VIP_DAYS = {1: 3, 2: 5, 3: 7}
 VIP_PRICE = {1: "0.15 cent", 2: "0.25 cent", 3: "0.40 cent"}
 
+DAY_REWARD = [100, 200, 300, 400, 500, 600, 700]
+TIER_REWARD = 500
+TIERS_AT = [10000, 30000, 50000, 100000, 500000, 1000000, 3000000,
+            5000000, 10000000, 30000000, 50000000, 100000000, 500000000]
+CROP_INFO = {
+    "rice": {"time": 10, "ads": 2, "sell": 12},
+    "corn": {"time": 20, "ads": 2, "sell": 30},
+    "carrot": {"time": 30, "ads": 3, "sell": 50},
+    "cauli": {"time": 45, "ads": 4, "sell": 80},
+    "tomato": {"time": 60, "ads": 5, "sell": 120},
+    "berry": {"time": 90, "ads": 6, "sell": 200},
+}
+
 
 def db():
     return psycopg2.connect(DATABASE_URL, sslmode="require", cursor_factory=RealDictCursor)
@@ -52,6 +65,14 @@ def ensure_user(user):
         return row
     finally:
         conn.close()
+
+
+def today_str():
+    return time.strftime("%Y-%m-%d", time.gmtime(time.time() + 6 * 3600))
+
+
+def yesterday_str():
+    return time.strftime("%Y-%m-%d", time.gmtime(time.time() + 6 * 3600 - 86400))
 
 
 def tg(method, payload):
@@ -146,6 +167,154 @@ def me():
     )
 
 
+@app.post("/state")
+def state_get():
+    body = request.get_json(force=True, silent=True) or {}
+    user = check_init_data(body.get("initData", ""))
+    if not user:
+        return jsonify(ok=False, error="auth failed"), 403
+    ensure_user(user)
+    conn = db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("select coins, earned, streak, last_bonus, referred_by from users where id = %s", (user["id"],))
+            u = cur.fetchone()
+            cur.execute("select slot, crop, planted_at, watched from plots where user_id = %s", (user["id"],))
+            plots = cur.fetchall()
+            cur.execute("select tier from tiers_claimed where user_id = %s", (user["id"],))
+            tiers = [r["tier"] for r in cur.fetchall()]
+    finally:
+        conn.close()
+    return jsonify(ok=True, user=u, plots=plots, tiers=tiers)
+
+
+@app.post("/bonus")
+def bonus():
+    body = request.get_json(force=True, silent=True) or {}
+    user = check_init_data(body.get("initData", ""))
+    if not user:
+        return jsonify(ok=False, error="auth failed"), 403
+    ensure_user(user)
+    conn = db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("select last_bonus, streak from users where id = %s for update", (user["id"],))
+            u = cur.fetchone()
+            if u["last_bonus"] == today_str():
+                return jsonify(ok=False, error="already claimed")
+            streak = u["streak"] if u["last_bonus"] == yesterday_str() else 0
+            if streak >= 7:
+                streak = 0
+            day = streak + 1
+            reward = DAY_REWARD[day - 1]
+            cur.execute(
+                "update users set coins = coins + %s, streak = %s, last_bonus = %s where id = %s",
+                (reward, day, today_str(), user["id"]),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    return jsonify(ok=True, day=day, reward=reward)
+
+
+@app.post("/plant")
+def plant():
+    body = request.get_json(force=True, silent=True) or {}
+    user = check_init_data(body.get("initData", ""))
+    if not user:
+        return jsonify(ok=False, error="auth failed"), 403
+    slot = int(body.get("slot", -1))
+    crop = body.get("crop", "")
+    if slot < 0 or slot > 5 or crop not in CROP_INFO:
+        return jsonify(ok=False, error="bad input"), 400
+    ensure_user(user)
+    conn = db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("select crop from plots where user_id = %s and slot = %s", (user["id"], slot))
+            if cur.fetchone():
+                return jsonify(ok=False, error="slot busy"), 400
+            cur.execute(
+                "insert into plots (user_id, slot, crop, planted_at) values (%s, %s, %s, %s)",
+                (user["id"], slot, crop, int(time.time())),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    return jsonify(ok=True)
+
+
+@app.post("/claim")
+def claim():
+    body = request.get_json(force=True, silent=True) or {}
+    user = check_init_data(body.get("initData", ""))
+    if not user:
+        return jsonify(ok=False, error="auth failed"), 403
+    slot = int(body.get("slot", -1))
+    conn = db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("select crop, planted_at, watched from plots where user_id = %s and slot = %s for update", (user["id"], slot))
+            p = cur.fetchone()
+            if not p:
+                return jsonify(ok=False, error="no plot"), 400
+            info = CROP_INFO[p["crop"]]
+            if time.time() - p["planted_at"] < info["time"]:
+                return jsonify(ok=False, error="not ready"), 400
+            watched = p["watched"] + 1
+            if watched < info["ads"]:
+                cur.execute("update plots set watched = %s where user_id = %s and slot = %s", (watched, user["id"], slot))
+                conn.commit()
+                return jsonify(ok=True, done=False, watched=watched, ads=info["ads"])
+            sell = info["sell"]
+            cur.execute("delete from plots where user_id = %s and slot = %s", (user["id"], slot))
+            cur.execute(
+                "update users set coins = coins + %s, earned = earned + %s where id = %s",
+                (sell, sell, user["id"]),
+            )
+            cur.execute("select referred_by from users where id = %s", (user["id"],))
+            ref = cur.fetchone()
+            if ref and ref["referred_by"]:
+                commission = sell * 5 // 100
+                if commission > 0:
+                    cur.execute("update users set coins = coins + %s where id = %s", (commission, ref["referred_by"]))
+                    cur.execute(
+                        "insert into referral_earnings (referrer_id, from_user_id, amount) values (%s, %s, %s)",
+                        (ref["referred_by"], user["id"], commission),
+                    )
+        conn.commit()
+    finally:
+        conn.close()
+    return jsonify(ok=True, done=True, sell=sell)
+
+
+@app.post("/tier")
+def tier_claim():
+    body = request.get_json(force=True, silent=True) or {}
+    user = check_init_data(body.get("initData", ""))
+    if not user:
+        return jsonify(ok=False, error="auth failed"), 403
+    idx = int(body.get("tier", -1))
+    if idx < 0 or idx >= len(TIERS_AT):
+        return jsonify(ok=False, error="bad tier"), 400
+    conn = db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("select earned from users where id = %s", (user["id"],))
+            u = cur.fetchone()
+            if not u or u["earned"] < TIERS_AT[idx]:
+                return jsonify(ok=False, error="not unlocked"), 400
+            cur.execute("select 1 from tiers_claimed where user_id = %s and tier = %s", (user["id"], idx))
+            if cur.fetchone():
+                return jsonify(ok=False, error="already claimed"), 400
+            cur.execute("insert into tiers_claimed (user_id, tier) values (%s, %s)", (user["id"], idx))
+            cur.execute("update users set coins = coins + %s where id = %s", (TIER_REWARD, user["id"]))
+        conn.commit()
+    finally:
+        conn.close()
+    return jsonify(ok=True, reward=TIER_REWARD)
+
+
 @app.get("/dbtest")
 def dbtest():
     try:
@@ -220,12 +389,17 @@ def withdraw():
     conn = db()
     try:
         with conn.cursor() as cur:
+            cur.execute("select coins from users where id = %s for update", (user["id"],))
+            u = cur.fetchone()
+            if not u or u["coins"] < amount:
+                return jsonify(ok=False, error="balance kom ache"), 400
             cur.execute(
                 "select id from withdrawals where user_id = %s and status = 'Pending' limit 1",
                 (user["id"],),
             )
             if cur.fetchone():
                 return jsonify(ok=False, error="pending request ache"), 400
+            cur.execute("update users set coins = coins - %s where id = %s", (amount, user["id"]))
             cur.execute(
                 "insert into withdrawals (user_id, amount, status) values (%s, %s, 'Pending') returning id",
                 (user["id"], amount),
@@ -325,7 +499,8 @@ def telegram_webhook():
                     status = "ACCEPTED ✅"
                 else:
                     cur.execute("update withdrawals set status = 'Declined' where id = %s", (rid,))
-                    user_text = f"❌ Your withdrawal request of {w['amount']} was declined."
+                    cur.execute("update users set coins = coins + %s where id = %s", (w["amount"], w["user_id"]))
+                    user_text = f"❌ Your withdrawal request of {w['amount']} was declined. Coins refunded."
                     status = "DECLINED ❌"
                 conn.commit()
                 tg("sendMessage", {"chat_id": w["user_id"], "text": user_text})
