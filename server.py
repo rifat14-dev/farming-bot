@@ -19,6 +19,15 @@ API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 
 app = Flask(__name__)
 
+
+@app.after_request
+def add_cors(resp):
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    return resp
+
+
 VIP_DAYS = {1: 3, 2: 5, 3: 7}
 VIP_PRICE = {1: "0.15 cent", 2: "0.25 cent", 3: "0.40 cent"}
 
