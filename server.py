@@ -1,4 +1,4 @@
-import os, json, hmac, hashlib, time
+import os, json, hmac, hashlib, time, re
 from urllib.parse import parse_qsl
 import requests
 import psycopg2
@@ -16,6 +16,8 @@ MIN_WITHDRAW = 3000
 
 APP_URL = "https://rifat14-dev.github.io/my-mini-app/"
 API = f"https://api.telegram.org/bot{BOT_TOKEN}"
+
+BEP20_RE = re.compile(r"^0x[a-fA-F0-9]{40}$")
 
 app = Flask(__name__)
 
@@ -432,8 +434,11 @@ def withdraw():
     if not user:
         return jsonify(ok=False, error="auth failed"), 403
     amount = int(body.get("amount", 0))
+    address = str(body.get("address", "")).strip()
     if amount < MIN_WITHDRAW:
         return jsonify(ok=False, error="minimum 3000"), 400
+    if not BEP20_RE.match(address):
+        return jsonify(ok=False, error="Binance (BEP20) address thik na"), 400
 
     conn = db()
     try:
@@ -450,18 +455,22 @@ def withdraw():
                 return jsonify(ok=False, error="pending request ache"), 400
             cur.execute("update users set coins = coins - %s where id = %s", (amount, user["id"]))
             cur.execute(
-                "insert into withdrawals (user_id, amount, status) values (%s, %s, 'Pending') returning id",
-                (user["id"], amount),
+                "insert into withdrawals (user_id, amount, status, address) values (%s, %s, 'Pending', %s) returning id",
+                (user["id"], amount, address),
             )
             wid = str(cur.fetchone()["id"])
         conn.commit()
     finally:
         conn.close()
 
+    cents = amount / 1000
+    usd = amount / 100000
     text = (
         f"💸 Withdraw #{wid}\n"
-        f"User: {user.get('first_name', '')} (ID: {user['id']})\n"
-        f"Amount: {amount}"
+        f"User ID: {user['id']}\n"
+        f"Name: {user.get('first_name', '')}\n"
+        f"Amount: {amount} ধান = {cents:.2f} cent (${usd:.2f})\n"
+        f"Binance (BEP20): {address}"
     )
     tg("sendMessage", {
         "chat_id": WITHDRAW_GROUP_ID,
@@ -544,7 +553,11 @@ def telegram_webhook():
                     return "ok"
                 if action == "wacc":
                     cur.execute("update withdrawals set status = 'Accepted' where id = %s", (rid,))
-                    user_text = f"✅ Your withdrawal of {w['amount']} has been sent."
+                    user_text = (
+                        f"✅ আপনার উইথড্র পাঠানো হয়েছে।\n"
+                        f"পরিমাণ: {w['amount']} ধান\n"
+                        f"Binance (BEP20) এ পাঠানো হয়েছে।"
+                    )
                     status = "ACCEPTED ✅"
                 else:
                     cur.execute("update withdrawals set status = 'Declined' where id = %s", (rid,))
