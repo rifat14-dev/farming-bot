@@ -59,17 +59,24 @@ def db_test():
         conn.close()
 
 
-def ensure_user(user):
+def ensure_user(user, ref_id=None):
     conn = db()
     try:
         with conn.cursor() as cur:
             cur.execute(
-                "insert into users (id, first_name) values (%s, %s) "
+                "insert into users (id, first_name, referred_by) values (%s, %s, %s) "
                 "on conflict (id) do update set first_name = excluded.first_name "
                 "returning id, first_name, coins, earned, last_bonus, streak, referred_by",
-                (user["id"], user.get("first_name", "")),
+                (user["id"], user.get("first_name", ""), ref_id),
             )
             row = cur.fetchone()
+            if ref_id and row["referred_by"] is None and ref_id != user["id"]:
+                cur.execute(
+                    "update users set referred_by = %s where id = %s and referred_by is null",
+                    (ref_id, user["id"]),
+                )
+                cur.execute("select referred_by from users where id = %s", (user["id"],))
+                row = cur.fetchone()
         conn.commit()
         return row
     finally:
@@ -104,6 +111,17 @@ def check_init_data(init_data):
     if not hmac.compare_digest(calc, received):
         return None
     return json.loads(data["user"])
+
+
+def parse_ref(init_data):
+    data = dict(parse_qsl(init_data, keep_blank_values=True))
+    start = data.get("start_param", "")
+    if start.startswith("ref_"):
+        try:
+            return int(start[4:])
+        except ValueError:
+            return None
+    return None
 
 
 def is_member(chat_id, user_id):
@@ -146,10 +164,11 @@ def send_start(chat_id, user_id):
 @app.post("/me")
 def me():
     body = request.get_json(force=True, silent=True) or {}
-    user = check_init_data(body.get("initData", ""))
+    init = body.get("initData", "")
+    user = check_init_data(init)
     if not user:
         return jsonify(ok=False, error="auth failed"), 403
-    row = ensure_user(user)
+    row = ensure_user(user, parse_ref(init))
     vip_level = 0
     vip_until = 0
     conn = db()
@@ -195,6 +214,27 @@ def state_get():
     finally:
         conn.close()
     return jsonify(ok=True, user=u, plots=plots, tiers=tiers)
+
+
+@app.post("/referrals")
+def referrals():
+    body = request.get_json(force=True, silent=True) or {}
+    user = check_init_data(body.get("initData", ""))
+    if not user:
+        return jsonify(ok=False, error="auth failed"), 403
+    conn = db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("select count(*) as n from users where referred_by = %s", (user["id"],))
+            friends = cur.fetchone()["n"]
+            cur.execute(
+                "select coalesce(sum(amount), 0) as total from referral_earnings where referrer_id = %s",
+                (user["id"],),
+            )
+            total = cur.fetchone()["total"]
+    finally:
+        conn.close()
+    return jsonify(ok=True, friends=friends, earned=int(total))
 
 
 @app.post("/bonus")
