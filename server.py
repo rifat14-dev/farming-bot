@@ -18,6 +18,7 @@ APP_URL = "https://rifat14-dev.github.io/my-mini-app/"
 API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 
 BEP20_RE = re.compile(r"^0x[a-fA-F0-9]{40}$")
+VIP_DEPOSIT_ADDRESS = "0x809220989c40a6b7778a1f40316a9ab01d4f52ae"
 
 app = Flask(__name__)
 
@@ -194,6 +195,8 @@ def me():
         vip_level=vip_level,
         vip_until=vip_until,
         referred_by=row["referred_by"],
+        deposit_address=VIP_DEPOSIT_ADDRESS,
+        vip_prices={str(k): v for k, v in VIP_PRICE.items()},
     )
 
 
@@ -381,15 +384,18 @@ def vip_order():
     if not user:
         return jsonify(ok=False, error="auth failed"), 403
     lv = int(body.get("level", 0))
+    address = str(body.get("address", "")).strip()
     if lv not in VIP_DAYS:
         return jsonify(ok=False, error="bad level"), 400
+    if not BEP20_RE.match(address):
+        return jsonify(ok=False, error="Pathano BEP20 address thik na"), 400
 
     conn = db()
     try:
         with conn.cursor() as cur:
             cur.execute(
-                "insert into vip_orders (user_id, level, status) values (%s, %s, 'Pending') returning id",
-                (user["id"], lv),
+                "insert into vip_orders (user_id, level, status, address) values (%s, %s, 'Pending', %s) returning id",
+                (user["id"], lv, address),
             )
             oid = str(cur.fetchone()["id"])
         conn.commit()
@@ -398,15 +404,17 @@ def vip_order():
 
     text = (
         f"👑 VIP order #{oid}\n"
-        f"User: {user.get('first_name', '')} (ID: {user['id']})\n"
-        f"VIP {lv} — {VIP_PRICE[lv]} — {VIP_DAYS[lv]} days"
+        f"User ID: {user['id']}\n"
+        f"VIP Level: {lv}\n"
+        f"Amount: {VIP_PRICE[lv]}\n"
+        f"From: {address}"
     )
     tg("sendMessage", {
         "chat_id": VIP_GROUP_ID,
         "text": text,
         "reply_markup": {"inline_keyboard": [[
-            {"text": "✅ Confirm", "callback_data": f"vconf:{oid}"},
-            {"text": "❌ Cancel", "callback_data": f"vcanc:{oid}"},
+            {"text": "✅ Accept", "callback_data": f"vconf:{oid}"},
+            {"text": "❌ Decline", "callback_data": f"vcanc:{oid}"},
         ]]},
     })
     return jsonify(ok=True)
@@ -537,54 +545,11 @@ def telegram_webhook():
                         (o["user_id"], o["level"], until),
                     )
                     cur.execute("update vip_orders set status = 'Confirmed' where id = %s", (rid,))
-                    tg("sendMessage", {"chat_id": o["user_id"], "text": f"👑 VIP {o['level']} activated!"})
+                    tg("sendMessage", {"chat_id": o["user_id"], "text": f"👑 আপনার VIP {o['level']} চালু হয়েছে।"})
                     status = "CONFIRMED ✅"
                 else:
                     cur.execute("update vip_orders set status = 'Cancelled' where id = %s", (rid,))
+                    tg("sendMessage", {"chat_id": o["user_id"], "text": "❌ পেমেন্ট পাওয়া যায়নি বা ফেক পেমেন্ট। VIP চালু হয়নি।"})
                     status = "CANCELLED ❌"
                 conn.commit()
-                tg("editMessageText", {"chat_id": chat_id, "message_id": message_id, "text": m.get("text", "") + f"\n\nStatus: {status}"})
-
-            elif action in ("wacc", "wdec"):
-                cur.execute("select user_id, amount, status from withdrawals where id = %s", (rid,))
-                w = cur.fetchone()
-                if not w or w["status"] != "Pending":
-                    tg("answerCallbackQuery", {"callback_query_id": cq_id, "text": "Already handled"})
-                    return "ok"
-                if action == "wacc":
-                    cur.execute("update withdrawals set status = 'Accepted' where id = %s", (rid,))
-                    user_text = (
-                        f"✅ আপনার উইথড্র পাঠানো হয়েছে।\n"
-                        f"পরিমাণ: {w['amount']} ধান\n"
-                        f"Binance (BEP20) এ পাঠানো হয়েছে।"
-                    )
-                    status = "ACCEPTED ✅"
-                else:
-                    cur.execute("update withdrawals set status = 'Declined' where id = %s", (rid,))
-                    cur.execute("update users set coins = coins + %s where id = %s", (w["amount"], w["user_id"]))
-                    user_text = f"❌ Your withdrawal request of {w['amount']} was declined. Coins refunded."
-                    status = "DECLINED ❌"
-                conn.commit()
-                tg("sendMessage", {"chat_id": w["user_id"], "text": user_text})
-                tg("editMessageText", {"chat_id": chat_id, "message_id": message_id, "text": m.get("text", "") + f"\n\nStatus: {status}"})
-    finally:
-        conn.close()
-
-    tg("answerCallbackQuery", {"callback_query_id": cq_id})
-    return "ok"
-
-
-@app.get("/getme")
-def getme():
-    return jsonify(tg("getMe", {}))
-
-
-@app.get("/setwebhook")
-def setwebhook():
-    url = os.environ.get("RENDER_EXTERNAL_URL", "") + "/tg"
-    return jsonify(tg("setWebhook", {"url": url}))
-
-
-@app.get("/")
-def home():
-    return "Farming Alive server running"
+           
