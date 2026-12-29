@@ -552,4 +552,48 @@ def telegram_webhook():
                     tg("sendMessage", {"chat_id": o["user_id"], "text": "❌ পেমেন্ট পাওয়া যায়নি বা ফেক পেমেন্ট। VIP চালু হয়নি।"})
                     status = "CANCELLED ❌"
                 conn.commit()
-           
+                tg("editMessageText", {"chat_id": chat_id, "message_id": message_id, "text": m.get("text", "") + f"\n\nStatus: {status}"})
+
+            elif action in ("wacc", "wdec"):
+                cur.execute("select user_id, amount, status from withdrawals where id = %s", (rid,))
+                w = cur.fetchone()
+                if not w or w["status"] != "Pending":
+                    tg("answerCallbackQuery", {"callback_query_id": cq_id, "text": "Already handled"})
+                    return "ok"
+                if action == "wacc":
+                    cur.execute("update withdrawals set status = 'Accepted' where id = %s", (rid,))
+                    user_text = (
+                        f"✅ আপনার উইথড্র পাঠানো হয়েছে।\n"
+                        f"পরিমাণ: {w['amount']} ধান\n"
+                        f"Binance (BEP20) এ পাঠানো হয়েছে।"
+                    )
+                    status = "ACCEPTED ✅"
+                else:
+                    cur.execute("update withdrawals set status = 'Declined' where id = %s", (rid,))
+                    cur.execute("update users set coins = coins + %s where id = %s", (w["amount"], w["user_id"]))
+                    user_text = f"❌ Your withdrawal request of {w['amount']} was declined. Coins refunded."
+                    status = "DECLINED ❌"
+                conn.commit()
+                tg("sendMessage", {"chat_id": w["user_id"], "text": user_text})
+                tg("editMessageText", {"chat_id": chat_id, "message_id": message_id, "text": m.get("text", "") + f"\n\nStatus: {status}"})
+    finally:
+        conn.close()
+
+    tg("answerCallbackQuery", {"callback_query_id": cq_id})
+    return "ok"
+
+
+@app.get("/getme")
+def getme():
+    return jsonify(tg("getMe", {}))
+
+
+@app.get("/setwebhook")
+def setwebhook():
+    url = os.environ.get("RENDER_EXTERNAL_URL", "") + "/tg"
+    return jsonify(tg("setWebhook", {"url": url}))
+
+
+@app.get("/")
+def home():
+    return "Farming Alive server running"
