@@ -141,8 +141,8 @@ def joined(user_id):
 
 def join_markup():
     return {"inline_keyboard": [
-        [{"text": "📢 Join Updates", "url": "https://t.me/farmingalive_chat"}],
-        [{"text": "💬 Join Chat", "url": "https://t.me/farmingalive_updates"}],
+        [{"text": "📢 Join Updates", "url": "https://t.me/farmingalive_official"}],
+        [{"text": "💬 Join Chat", "url": "https://t.me/farmingalive_chat"}],
         [{"text": "✅ I Joined", "callback_data": "check"}],
     ]}
 
