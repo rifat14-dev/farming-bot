@@ -409,7 +409,7 @@ def vip_order():
         f"Amount: {VIP_PRICE[lv]}\n"
         f"From: {address}"
     )
-    tg("sendMessage", {
+    res = tg("sendMessage", {
         "chat_id": VIP_GROUP_ID,
         "text": text,
         "reply_markup": {"inline_keyboard": [[
@@ -417,6 +417,7 @@ def vip_order():
             {"text": "❌ Decline", "callback_data": f"vcanc:{oid}"},
         ]]},
     })
+    print("VIP SEND RESULT:", res, flush=True)
     return jsonify(ok=True)
 
 
