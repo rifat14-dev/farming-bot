@@ -97,10 +97,12 @@ def yesterday_str():
 def tg(method, payload):
     try:
         r = requests.post(f"{API}/{method}", json=payload, timeout=10)
-        return r.json()
+        data = r.json()
+        print("TG", method, "->", data, flush=True)
+        return data
     except Exception as e:
         print("TG ERROR:", method, repr(e), flush=True)
-        return {"ok": False}
+        return {"ok": False, "description": repr(e)}
 
 
 def check_init_data(init_data):
@@ -417,7 +419,9 @@ def vip_order():
             {"text": "❌ Decline", "callback_data": f"vcanc:{oid}"},
         ]]},
     })
-    print("VIP SEND RESULT:", res, flush=True)
+    if not res.get("ok"):
+        print("VIP SEND FAILED:", res, flush=True)
+        return jsonify(ok=False, error="VIP group e pathano jay nai: " + str(res.get("description", ""))), 500
     return jsonify(ok=True)
 
 
