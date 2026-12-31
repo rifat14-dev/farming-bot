@@ -1,4 +1,4 @@
-import os, json, hmac, hashlib, time, re
+import os, json, hmac, hashlib, time, re, html
 from urllib.parse import parse_qsl
 import requests
 import psycopg2
@@ -406,14 +406,15 @@ def vip_order():
 
     text = (
         f"👑 VIP order #{oid}\n"
-        f"User ID: {user['id']}\n"
+        f"User ID: <code>{user['id']}</code>\n"
         f"VIP Level: {lv}\n"
         f"Amount: {VIP_PRICE[lv]}\n"
-        f"From: {address}"
+        f"From: <code>{html.escape(address)}</code>"
     )
     res = tg("sendMessage", {
         "chat_id": VIP_GROUP_ID,
         "text": text,
+        "parse_mode": "HTML",
         "reply_markup": {"inline_keyboard": [[
             {"text": "✅ Accept", "callback_data": f"vconf:{oid}"},
             {"text": "❌ Decline", "callback_data": f"vcanc:{oid}"},
@@ -480,14 +481,15 @@ def withdraw():
     usd = amount / 100000
     text = (
         f"💸 Withdraw #{wid}\n"
-        f"User ID: {user['id']}\n"
-        f"Name: {user.get('first_name', '')}\n"
+        f"User ID: <code>{user['id']}</code>\n"
+        f"Name: {html.escape(str(user.get('first_name', '')))}\n"
         f"Amount: {amount} ধান = {cents:.2f} cent (${usd:.2f})\n"
-        f"Binance (BEP20): {address}"
+        f"Binance (BEP20): <code>{html.escape(address)}</code>"
     )
     tg("sendMessage", {
         "chat_id": WITHDRAW_GROUP_ID,
         "text": text,
+        "parse_mode": "HTML",
         "reply_markup": {"inline_keyboard": [[
             {"text": "✅ Accept", "callback_data": f"wacc:{wid}"},
             {"text": "❌ Decline", "callback_data": f"wdec:{wid}"},
