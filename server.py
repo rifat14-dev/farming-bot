@@ -595,6 +595,18 @@ def telegram_webhook():
     return "ok"
 
 
+AD_SECRET = os.environ.get("AD_SECRET", "")
+
+
+@app.get("/adreward")
+def adreward():
+    key = request.args.get("key", "")
+    if not AD_SECRET or key != AD_SECRET:
+        return jsonify(ok=False, error="forbidden"), 403
+    print("AD REWARD CALLBACK:", dict(request.args), flush=True)
+    return jsonify(ok=True)
+
+
 @app.get("/getme")
 def getme():
     return jsonify(tg("getMe", {}))
