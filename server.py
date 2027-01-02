@@ -33,6 +33,8 @@ def add_cors(resp):
 
 VIP_DAYS = {1: 3, 2: 5, 3: 7}
 VIP_PRICE = {1: "0.15 cent", 2: "0.25 cent", 3: "0.40 cent"}
+# ফিক্সড পরিমাণ (ডলার/সেন্ট ইউনিটে): ইউজার এর বাইরে যেতে পারবে না
+VIP_AMOUNT = {1: 0.15, 2: 0.25, 3: 0.40}
 
 DAY_REWARD = [100, 200, 300, 400, 500, 600, 700]
 TIER_REWARD = 500
@@ -199,6 +201,7 @@ def me():
         referred_by=row["referred_by"],
         deposit_address=VIP_DEPOSIT_ADDRESS,
         vip_prices={str(k): v for k, v in VIP_PRICE.items()},
+        vip_amounts={str(k): v for k, v in VIP_AMOUNT.items()},
     )
 
 
@@ -392,6 +395,9 @@ def vip_order():
     if not BEP20_RE.match(address):
         return jsonify(ok=False, error="Pathano BEP20 address thik na"), 400
 
+    # পরিমাণ ক্লায়েন্ট থেকে নেওয়া হয় না, সার্ভার নিজের ফিক্সড মান ব্যবহার করে
+    amount = VIP_AMOUNT[lv]
+
     conn = db()
     try:
         with conn.cursor() as cur:
@@ -408,7 +414,7 @@ def vip_order():
         f"👑 VIP order #{oid}\n"
         f"User ID: <code>{user['id']}</code>\n"
         f"VIP Level: {lv}\n"
-        f"Amount: {VIP_PRICE[lv]}\n"
+        f"Amount: {amount:.2f} cent (fixed)\n"
         f"From: <code>{html.escape(address)}</code>"
     )
     res = tg("sendMessage", {
@@ -552,11 +558,11 @@ def telegram_webhook():
                         (o["user_id"], o["level"], until),
                     )
                     cur.execute("update vip_orders set status = 'Confirmed' where id = %s", (rid,))
-                    tg("sendMessage", {"chat_id": o["user_id"], "text": f"👑 আপনার VIP {o['level']} চালু হয়েছে।"})
+                    tg("sendMessage", {"chat_id": o["user_id"], "text": f"👑 Your VIP level {o['level']} is Active"})
                     status = "CONFIRMED ✅"
                 else:
                     cur.execute("update vip_orders set status = 'Cancelled' where id = %s", (rid,))
-                    tg("sendMessage", {"chat_id": o["user_id"], "text": "❌ পেমেন্ট পাওয়া যায়নি বা ফেক পেমেন্ট। VIP চালু হয়নি।"})
+                    tg("sendMessage", {"chat_id": o["user_id"], "text": "❌ Your payment is fake. VIP not activated."})
                     status = "CANCELLED ❌"
                 conn.commit()
                 tg("editMessageText", {"chat_id": chat_id, "message_id": message_id, "text": m.get("text", "") + f"\n\nStatus: {status}"})
