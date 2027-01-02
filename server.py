@@ -483,13 +483,12 @@ def withdraw():
     finally:
         conn.close()
 
-    cents = amount / 1000
     usd = amount / 100000
     text = (
         f"💸 Withdraw #{wid}\n"
         f"User ID: <code>{user['id']}</code>\n"
         f"Name: {html.escape(str(user.get('first_name', '')))}\n"
-        f"Amount: {amount} ধান = {cents:.2f} cent (${usd:.2f})\n"
+        f"Amount: {amount} ধান = ${usd:.2f}\n"
         f"Binance (BEP20): <code>{html.escape(address)}</code>"
     )
     tg("sendMessage", {
